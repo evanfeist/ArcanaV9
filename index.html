@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>ARCANA — P2P Full v5</title>
+<link rel="icon" href="data:,"/>
+<style>
+  :root{--bg:#0f1220;--panel:#171a2b;--panel2:#1f2340;--text:#e7ebff;--muted:#b7bce0;--btn:#28305a;--btnh:#33407a;--danger:#7a3535;--gold:#654d14}
+  *{box-sizing:border-box}
+  body{margin:0;background:#0f1220;color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Helvetica,Arial,sans-serif}
+  .app{max-width:1200px;margin:auto;padding:.8rem;display:grid;gap:.8rem}
+  .panel,.topbar{background:var(--panel);border-radius:12px;padding:.75rem}
+  .topbar{display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap}
+  button{background:var(--btn);border:none;color:var(--text);padding:.5rem .75rem;border-radius:10px;cursor:pointer}
+  button:hover{background:var(--btnh)}
+  button[disabled]{opacity:.5;cursor:not-allowed}
+  .gold{background:var(--gold)} .gold:hover{filter:brightness(1.1)}
+  .danger{background:var(--danger)}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+  .hand{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.35rem}
+  .card{width:52px;height:74px;border-radius:10px;background:linear-gradient(160deg,#f5f7ff,#dfe6ff 60%,#bfc9ff);color:#0b0e1a;
+        display:grid;place-items:center;font-weight:800;border:1px solid rgba(255,255,255,.12);position:relative}
+  .card.red{color:#8b1020;background:linear-gradient(160deg,#fff5f6,#ffdfe3 60%,#ffc0c9)}
+  .card.joker{background:linear-gradient(160deg,#f5fff8,#dcffe9 60%,#b6ffd1);color:#00351f}
+  .card .s{position:absolute;opacity:.9;font-size:.9rem}
+  .card .s.tl{left:6px;top:4px}
+  .card .s.br{right:6px;bottom:4px}
+  .card .wm{position:absolute;inset:0;display:grid;place-items:center;opacity:.1;font-size:2rem;pointer-events:none}
+  .selected{outline:3px solid #66e5b3;transform:translateY(-2px)}
+  .ghost{opacity:.6;filter:grayscale(1)}
+  .log{height:240px;overflow:auto;background:#0c0f1a;padding:.5rem;border-radius:10px;border:1px solid rgba(255,255,255,.08);font-family:ui-monospace,Consolas,Monaco,monospace}
+  .small{font-size:.9rem;color:var(--muted)}
+  .bad{color:#ff8b8b}
+  input{background:#0c0f1a;color:var(--text);border:1px solid rgba(255,255,255,.15);border-radius:10px;padding:.45rem .6rem}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div><strong>ARCANA — P2P Full v5</strong> <span id="status" class="small"></span></div>
+    <div>
+      <button id="btnNew" class="gold" title="Host: shuffle & deal 7 each">➕ New Game (Host)</button>
+      <button id="btnClear">Clear Selection</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <div>
+        <button id="btnHost">Host</button>
+        <span id="hostInfo" class="small"></span>
+      </div>
+      <div>
+        <input id="peerId" placeholder="Enter Host ID"/>
+        <button id="btnJoin">Join</button>
+        <span id="joinInfo" class="small"></span>
+      </div>
+      <div class="small">
+        <span>Deck: <strong id="deckCount">0</strong></span> ·
+        <span>Turn: <strong id="turnWho">—</strong></span> ·
+        <span>Score You: <strong id="scoreMe">0</strong></span> ·
+        <span>Opp: <strong id="scoreOp">0</strong></span> ·
+        <span>Chain: <strong id="chain">0</strong></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row"><h3>Opponent</h3><div class="small" id="oppCount">0 cards</div></div>
+    <div id="oppHand" class="hand"></div>
+  </div>
+
+  <div class="panel">
+    <div class="row"><h3>You</h3><div class="small" id="meCount">0 cards</div></div>
+    <div id="meHand" class="hand"></div>
+    <div style="margin-top:.5rem">
+      <button id="btnConstruct">Play as Construct</button>
+      <button id="btnAction">Play Action (6/7/9)</button>
+      <button id="btnSigil">Play Sigil (J/Q/K)</button>
+      <button id="btnDiscard" class="danger">Discard (1)</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row"><h3>Game Log</h3></div>
+    <div id="log" class="log"></div>
+    <div class="small">
+      Straights: same suit, 3+, score = sum(ranks)+#cards (Jokers can fill internal gaps; no suit bonus with Jokers). Sets: (2×rank)+2. Pair=2. True Pair=5 (+bonus). Sigils: J=2+draw1, Q=3+draw1, K=5+draw2. Actions: 6 draw2; 7 steal1; 9 swap1; Ace can react to 7/9 (1–3 fail, 4–6 block+counter). Suit bonuses (no Jokers): ♠ steal2 cards; ♥ +2 points; ♦ d6 steal 1/2/3 points; ♣ extra turn (chain max 2). Safety Net: start turn with ≤1 → draw 3. End of turn: draw 1. Goal: 60.
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+<script>
+(()=>{
+// ===== UI helpers =====
+const $=id=>document.getElementById(id);
+const UI={status:$('status'),hostInfo:$('hostInfo'),joinInfo:$('joinInfo'),deckCount:$('deckCount'),turnWho:$('turnWho'),
+scoreMe:$('scoreMe'),scoreOp:$('scoreOp'),chain:$('chain'),oppCount:$('oppCount'),meCount:$('meCount'),
+oppHand:$('oppHand'),meHand:$('meHand'),log:$('log'),
+btnHost:$('btnHost'),btnJoin:$('btnJoin'),peerId:$('peerId'),btnNew:$('btnNew'),btnClear:$('btnClear'),
+btnConstruct:$('btnConstruct'),btnAction:$('btnAction'),btnSigil:$('btnSigil'),btnDiscard:$('btnDiscard')};
+function log(t){const p=document.createElement('div');p.innerHTML=t;UI.log.appendChild(p);UI.log.scrollTop=UI.log.scrollHeight;}
+function setStatus(t){UI.status.textContent=' — '+t;}
+
+// ===== Cards =====
+const SUITS=['S','H','D','C'];
+const SYM={S:'♠',H:'♥',D:'♦',C:'♣'};
+const isRed=s=>s==='H'||s==='D';
+const RLAB=r=>r===1?'A':r===13?'K':r===12?'Q':r===11?'J':String(r);
+const nowId=()=>Math.random().toString(36).slice(2);
+function cardHtml(c,selected=false,hide=false){
+  const cls=['card'];
+  if(!hide && c.suit==='JOKER') cls.push('joker');
+  if(!hide && isRed(c.suit)) cls.push('red');
+  if(selected) cls.push('selected');
+  if(hide) return `<div class="card ghost">?</div>`;
+  const lab=c.suit==='JOKER'?'🃏':RLAB(c.rank);
+  const suit=c.suit==='JOKER'?'':`<span class="s">${SYM[c.suit]}</span>`;
+  return `<button data-id="${c.id}" class="${cls.join(' ')}">${lab}${suit}</button>`;
+}
+
+// ===== Net =====
+let peer=null,conn=null,isHost=false,peerReady=false,myIndex=0;
+function initPeer(){
+  if(peer) try{peer.destroy()}catch(e){}
+  peer=new Peer(undefined,{debug:1});
+  peer.on('open',id=>{if(isHost){UI.hostInfo.textContent=' Host ID: '+id; setStatus('You are HOST. Share your ID then click New Game.');} else { setStatus('You are GUEST. Enter Host ID, then Join.'); }});
+  peer.on('connection',c=>{ if(!isHost) return; conn=c; setupConn(); setStatus('Opponent connected. Click New Game to deal.'); });
+  peer.on('error',e=>log('⚠️ Peer error: '+(e.type||e)));
+}
+function setupConn(){
+  conn.on('open',()=>{peerReady=true; log('🔗 Connected.'); if(!isHost) setStatus('Connected. Wait for Host to start.'); render(); });
+  conn.on('close',()=>{peerReady=false; log('🔌 Disconnected.'); render(); });
+  conn.on('error',e=>log('⚠️ Conn error: '+e));
+  conn.on('data',onMsg);
+}
+function send(msg){ if(conn&&conn.open) conn.send(msg); }
+function onMsg(m){
+  if(m.type==='STATE'){ state=m.state; render(); }
+  else if(m.type==='LOG'){ log(m.text); }
+  else if(m.type==='ACE_REQ'){ // defender prompt on guest side
+    const me = state.players?.[myIndex];
+    const hasAce = !!me?.hand?.find(c=>c.rank===1);
+    let use=false;
+    if(hasAce) use = confirm(m.prompt||'Use an Ace to react?');
+    send({type:'ACE_RES', use});
+  } else if(m.type==='ACE_RES' && isHost){ resolveAceResponse(m.use); }
+  else if(m.type==='INTENT' && isHost){ onIntent(m.intent, true); }
+}
+
+// ===== Game State =====
+let state={};
+function newDeck(){
+  const deck=[];
+  for(let d=0; d<2; d++){
+    for(const s of SUITS){ for(let r=1;r<=13;r++){ deck.push({id:`${d}-${s}${r}-${nowId()}`,rank:r,suit:s}); } }
+    deck.push({id:`${d}-J1-${nowId()}`,rank:0,suit:'JOKER'});
+    deck.push({id:`${d}-J2-${nowId()}`,rank:0,suit:'JOKER'});
+  }
+  for(let i=deck.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1)); [deck[i],deck[j]]=[deck[j],deck[i]];}
+  return deck;
+}
+function draw(){ if(state.deck.length===0){ endGameDeck(); return null; } return state.deck.pop(); }
+function endGameDeck(){
+  if(state.gameOver) return;
+  state.gameOver=true;
+  logHost('🪙 Deck exhausted — game over.');
+  const [a,b]=[state.players[0].score,state.players[1].score];
+  if(a>b) logHost(`🏆 Host wins ${a}–${b}.`);
+  else if(b>a) logHost(`🏆 Guest wins ${b}–${a}.`);
+  else logHost(`🤝 It's a tie at ${a}.`);
+  broadcast();
+}
+function startGameHost(){
+  if(!isHost){ alert('Only host can start.'); return; }
+  state={
+    deck:newDeck(),
+    players:[{name:'Host',hand:[],score:0,clubs:0},{name:'Guest',hand:[],score:0,clubs:0}],
+    current:0,
+    selected:[],
+    pending:null,
+    pendingExtra:false,
+    gameOver:false,
+  };
+  // deal 7 each DISTINCT
+  for(let i=0;i<7;i++){ for(let p=0;p<2;p++){ const c=draw(); if(c) state.players[p].hand.push(c); } }
+  myIndex=0; // host local view
+  logHost(`New game started. First to 60. Deck remaining: ${state.deck.length}.`);
+  // Safety Net for current if needed (unlikely right after deal)
+  if(state.players[0].hand.length<=1) safetyNet(0,'start');
+  broadcast();
+}
+
+// ===== Host-only helpers =====
+function logHost(t){ log(t); send({type:'LOG',text:t}); }
+function broadcast(){ send({type:'STATE',state}); render(); }
+function mutsend(){ broadcast(); } // alias
+
+// ===== Render =====
+function render(){
+  if(!isHost) myIndex=1;
+  const me=state.players?.[myIndex], op=state.players?.[1-myIndex];
+  UI.deckCount.textContent = state.deck? state.deck.length: 0;
+  UI.turnWho.textContent = (state.current===myIndex)?'You':'Opponent';
+  UI.scoreMe.textContent = me?.score ?? 0;
+  UI.scoreOp.textContent = op?.score ?? 0;
+  UI.chain.textContent = state.players? (state.players[state.current]?.clubs || 0) : 0;
+
+  // Hands
+  UI.meHand.innerHTML='';
+  (me?.hand||[]).forEach(c=>{
+    const b=document.createElement('button');
+    b.className='card'+(c.suit==='JOKER'?' joker':'')+(isRed(c.suit)?' red':'')+(state.selected?.includes(c.id)?' selected':'');
+    b.innerHTML = c.suit==='JOKER' ? '🃏' : (RLAB(c.rank) + '<span class="s tl">'+SYM[c.suit]+'</span>' + '<span class="s br">'+SYM[c.suit]+'</span>' + '<span class="wm">'+SYM[c.suit]+'</span>');
+    b.dataset.id=c.id;
+    b.onclick=()=>toggleSelect(c.id);
+    UI.meHand.appendChild(b);
+  });
+  UI.oppHand.innerHTML = op? new Array(op.hand.length).fill(0).map(()=>'<div class="card ghost">?</div>').join('') : '';
+  UI.meCount.textContent = `${me?me.hand.length:0} cards`;
+  UI.oppCount.textContent = `${op?op.hand.length:0} cards`;
+
+  const myTurn = state.current===myIndex;
+  const disabled = !myTurn || state.gameOver || !peerReady || !conn;
+  [UI.btnConstruct,UI.btnAction,UI.btnSigil,UI.btnDiscard].forEach(b=> b.disabled = !!disabled);
+  UI.btnNew.disabled = !isHost;
+}
+
+function toggleSelect(id){
+  if(state.current!==myIndex || state.gameOver) return;
+  state.selected = state.selected || [];
+  const i=state.selected.indexOf(id);
+  if(i>=0) state.selected.splice(i,1); else state.selected.push(id);
+  render();
+}
+UI.btnClear.onclick = ()=>{ state.selected=[]; render(); };
+
+// ===== Rules / Validation =====
+const uniq = a=>[...new Set(a)];
+function hasRank(hand,r){return hand.some(c=>c.rank===r)}
+function removeFirstRank(hand,r){const i=hand.findIndex(c=>c.rank===r); if(i>=0) hand.splice(i,1);}
+function removeByIds(hand,ids){const S=new Set(ids); for(let i=hand.length-1;i>=0;i--){ if(S.has(hand[i].id)) hand.splice(i,1); }}
+function randint(a,b){ return Math.floor(Math.random()*(b-a+1))+a; }
+function cardStr(c){ return c.suit==='JOKER' ? '🃏' : (RLAB(c.rank)+SYM[c.suit]); }
+
+function validateConstruct(cards){
+  const n=cards.length;
+  const jokers=cards.filter(c=>c.suit==='JOKER');
+  const nonJ=cards.filter(c=>c.suit!=='JOKER');
+  if(n===0) return {ok:false,reason:'No cards'};
+  // Joker-only
+  if(jokers.length===2 && n===2) return {ok:true,type:'JOKER_PAIR',base:4,jc:2,ignore:true};
+  if(jokers.length===3 && n===3) return {ok:true,type:'JOKER_TRIPLE',base:7,jc:3,draw:3,ignore:true};
+  if(jokers.length===4 && n===4) return {ok:true,type:'JOKER_QUAD',base:15,jc:4,refill:true,ignore:true};
+
+  // Pair / True Pair (no jokers)
+  if(n===2 && jokers.length===0){
+    if(nonJ[0].rank===nonJ[1].rank){
+      const sameSuit = nonJ[0].suit===nonJ[1].suit;
+      return {ok:true,type: sameSuit?'TRUE_PAIR':'PAIR', base: sameSuit?5:2, jc:0, suit: sameSuit? nonJ[0].suit:null};
+    }
+  }
+  // Set (3+) same rank
+  if(n>=3){
+    const ranks=uniq(nonJ.map(c=>c.rank));
+    if(ranks.length===1){
+      const rank=ranks[0];
+      const base=2*rank+2;
+      const allSameSuit = nonJ.length>0 && nonJ.every(c=>c.suit===nonJ[0].suit);
+      const suit = (jokers.length===0 && allSameSuit) ? nonJ[0].suit : null;
+      return {ok:true,type:'SET',base,jc:jokers.length,suit};
+    }
+  }
+  // Straight (3+) single suit, jokers fill internal gaps, Ace 1 or 14, no wrap
+  if(n>=3 && nonJ.length>=2){
+    const suits=uniq(nonJ.map(c=>c.suit));
+    if(suits.length===1){
+      const suit=suits[0];
+      const vals=uniq(nonJ.map(c=>c.rank)).sort((a,b)=>a-b);
+      if(vals.length===nonJ.length){
+        const cand=[vals];
+        if(vals.includes(1)) cand.push(vals.map(v=>v===1?14:v).sort((a,b)=>a-b));
+        for(const arr of cand){
+          const min=Math.min(...arr), max=Math.max(...arr);
+          const runLen=max-min+1;
+          const missing=runLen - arr.length;
+          if(missing===jokers.length && runLen===n && min>=1 && max<=14){
+            let total=0; for(let x=min;x<=max;x++) total+=x;
+            const base=total+n;
+            const suitBonus = (jokers.length===0)? suit:null;
+            return {ok:true,type:'STRAIGHT',base,jc:jokers.length,suit:suitBonus};
+          }
+        }
+      }
+    }
+  }
+  return {ok:false,reason:'Invalid construct'};
+}
+
+function applySuitBonus(pIdx,suit){
+  const me=state.players[pIdx], opp=state.players[1-pIdx];
+  if(suit==='S'){
+    const take=Math.min(2, opp.hand.length);
+    for(let i=0;i<take;i++) stealCard(1-pIdx,pIdx);
+    logHost(`${me.name} suit bonus ♠: stole ${take} card(s).`);
+  } else if(suit==='H'){
+    me.score+=2; logHost(`${me.name} suit bonus ♥: +2 points.`);
+  } else if(suit==='D'){
+    const roll=randint(1,6), pts= roll<=2?1: (roll<=4?2:3);
+    const take=Math.min(pts, opp.score); opp.score-=take; me.score+=take;
+    logHost(`${me.name} suit bonus ♦: d6=${roll} → stole ${take} point(s).`);
+  } else if(suit==='C'){
+    if(me.clubs<2){ me.clubs+=1; state.pendingExtra=true; logHost(`${me.name} suit bonus ♣: extra turn granted (chain ${me.clubs}/2).`); }
+    else logHost(`${me.name} suit bonus ♣: chain limit reached.`);
+  }
+}
+function stealCard(fromIdx,toIdx){
+  const src=state.players[fromIdx], dst=state.players[toIdx];
+  if(src.hand.length===0) return null;
+  const k=randint(0,src.hand.length-1);
+  const c=src.hand.splice(k,1)[0]; dst.hand.push(c); return c;
+}
+function ensureJokerTax(pIdx,jc){
+  if(jc<=0) return true;
+  const me=state.players[pIdx];
+  if(me.hand.length<jc){ logHost(`⚠️ Not enough cards to pay Joker cost (${jc}). Move canceled.`); return false; }
+  // discard jc cards (simple heuristic: lowest non-face then jokers)
+  me.hand.sort((a,b)=>{
+    const pri = x => x.suit==='JOKER'?3 : ([1,11,12,13].includes(x.rank)?2:0);
+    if(pri(a)!==pri(b)) return pri(a)-pri(b);
+    return a.rank-b.rank;
+  });
+  const dd=me.hand.splice(0,jc);
+  logHost(`${me.name} paid Joker cost: discarded ${dd.map(cardStr).join(' ')}.`);
+  return true;
+}
+function scoreAndEnd(pIdx,base,jc,ignore,suit,after){
+  let gain=base;
+  if(jc>0 && !ignore) gain -= jc;
+  state.players[pIdx].score += gain;
+  if(suit) applySuitBonus(pIdx,suit);
+  if(after==='draw3'){ for(let i=0;i<3;i++){ const c=draw(); if(c) state.players[pIdx].hand.push(c);} logHost('🃏 Chaos Set bonus: drew 3.'); }
+  if(after==='refill7'){ while(state.players[pIdx].hand.length<7){ const c=draw(); if(!c) break; state.players[pIdx].hand.push(c);} logHost('🃏 Arcana Surge: refilled hand to 7.'); }
+  endTurn(pIdx);
+}
+function endTurn(pIdx){
+  if(state.gameOver) return broadcast();
+  // draw 1
+  const d=draw(); if(d) state.players[pIdx].hand.push(d);
+  // check win
+  for(const i of [0,1]) if(state.players[i].score>=60){ state.gameOver=true; logHost(`🏁 ${state.players[i].name} reached 60. ${state.players[i].name} wins!`); return broadcast(); }
+  if(state.pendingExtra){ state.pendingExtra=false; logHost(`➡️ Extra turn (Clubs) for ${state.players[pIdx].name}.`); return broadcast(); }
+  state.players[pIdx].clubs=0;
+  state.current = 1-pIdx;
+  // Safety Net at start of next turn
+  if(state.players[state.current].hand.length<=1){ for(let i=0;i<3;i++){ const c=draw(); if(c) state.players[state.current].hand.push(c);} logHost(`🛟 Safety Net (start of ${state.players[state.current].name}'s turn): drew 3.`); }
+  broadcast();
+}
+
+// ===== Intents =====
+function getSelected(){ const me=state.players[myIndex]; const ids=state.selected||[]; return me.hand.filter(c=>ids.includes(c.id)); }
+function sendIntent(intent){ if(isHost) onIntent(intent,false); else send({type:'INTENT',intent}); }
+
+function onIntent(intent,fromGuest){
+  const actor = fromGuest?1:0;
+  if(state.current!==actor || state.gameOver) return;
+  if(intent.kind==='CONSTRUCT') hostConstruct(actor,intent.ids);
+  if(intent.kind==='ACTION') hostAction(actor,intent.cardId,intent.giveId||null);
+  if(intent.kind==='SIGIL') hostSigil(actor,intent.cardId);
+  if(intent.kind==='DISCARD') hostDiscard(actor,intent.cardId);
+}
+
+function hostConstruct(pIdx,ids){
+  const hand=state.players[pIdx].hand;
+  const sel=hand.filter(c=>ids.includes(c.id));
+  const v=validateConstruct(sel);
+  if(!v.ok){ logHost('❌ Invalid construct.'); return; }
+  removeByIds(hand,ids);
+  if(v.jc>0 && !v.ignore){ if(!ensureJokerTax(pIdx,v.jc)){ hand.push(...sel); return broadcast(); } }
+  const after = v.type==='JOKER_TRIPLE'?'draw3' : v.type==='JOKER_QUAD'?'refill7': null;
+  logHost(`${state.players[pIdx].name} played ${v.type.replace('_',' ')}: ${sel.map(cardStr).join(' ')} for <strong>${v.base - ((v.jc>0 && !v.ignore)? v.jc:0)}</strong> points.`);
+  scoreAndEnd(pIdx,v.base,v.jc,!!v.ignore,v.suit,after);
+}
+
+let acePending=null;
+function hostAction(pIdx,cardId,giveId){
+  const hand=state.players[pIdx].hand;
+  const i=hand.findIndex(c=>c.id===cardId); if(i<0){ logHost('❌ Action not found.'); return; }
+  const c=hand[i]; if(![6,7,9].includes(c.rank)){ logHost('❌ Not an action.'); return; }
+  hand.splice(i,1);
+  const opp=1-pIdx;
+  if(c.rank===6){ const a=draw(); if(a) hand.push(a); const b=draw(); if(b) hand.push(b); logHost(`${state.players[pIdx].name} played 6 = Draw → drew 2.`); return endTurn(pIdx); }
+  if(c.rank===7){
+    if(hasRank(state.players[opp].hand,1)){
+      acePending={kind:'STEAL',att:pIdx,def:opp};
+      if(opp===0){ const use=confirm('Opponent played 7 = Steal. Use an Ace to react?'); resolveAceResponse(use); }
+      else { send({type:'ACE_REQ',prompt:'Opponent played 7 = Steal. Use an Ace to react?'}); }
+    } else { stealCard(opp,pIdx); logHost(`${state.players[pIdx].name} played 7 = Steal.`); endTurn(pIdx); }
+    return;
+  }
+  if(c.rank===9){
+    if(!giveId){ // auto-pick lowest non-face
+      let idx=hand.findIndex(x=>x.suit!=='JOKER' && ![1,6,7,9,11,12,13].includes(x.rank));
+      if(idx<0) idx=hand.findIndex(x=>x.suit==='JOKER');
+      if(idx<0){ let m=0; for(let k=1;k<hand.length;k++) if(hand[k].rank<hand[m].rank) m=k; idx=m; }
+      giveId=hand[idx]?.id;
+    }
+    if(hasRank(state.players[opp].hand,1)){
+      acePending={kind:'SWAP',att:pIdx,def:opp,giveId};
+      if(opp===0){ const use=confirm('Opponent played 9 = Swap. Use an Ace to react?'); resolveAceResponse(use); }
+      else { send({type:'ACE_REQ',prompt:'Opponent played 9 = Swap. Use an Ace to react?'}); }
+    } else { doSwap(pIdx,opp,giveId); logHost(`${state.players[pIdx].name} played 9 = Swap.`); endTurn(pIdx); }
+  }
+}
+function resolveAceResponse(use){
+  if(!acePending) return;
+  const {kind,att,def,giveId}=acePending; acePending=null;
+  if(use){
+    removeFirstRank(state.players[def].hand,1);
+    const roll=randint(1,6);
+    if(roll<=3){
+      if(kind==='STEAL'){ stealCard(def,att); logHost(`Ace d6=${roll} → FAIL. Steal succeeds.`); }
+      else { doSwap(att,def,giveId); logHost(`Ace d6=${roll} → FAIL. Swap proceeds.`); }
+    } else {
+      const took = (state.players[att].score>0)?1:0;
+      if(took){ state.players[att].score-=1; state.players[def].score+=1; }
+      logHost(`Ace d6=${roll} → BLOCK+COUNTER. No action; defender steals ${took} point.`);
+      return endTurn(att);
+    }
+    return endTurn(att);
+  } else {
+    if(kind==='STEAL'){ stealCard(def,att); logHost('No Ace used. Steal succeeds.'); }
+    else { doSwap(att,def,giveId); logHost('No Ace used. Swap succeeds.'); }
+    return endTurn(att);
+  }
+}
+function doSwap(att,def,giveId){
+  const A=state.players[att], D=state.players[def];
+  const gi=A.hand.findIndex(c=>c.id===giveId);
+  if(gi>=0){
+    const give=A.hand.splice(gi,1)[0];
+    let got=null;
+    if(D.hand.length>0){ const k=randint(0,D.hand.length-1); got=D.hand.splice(k,1)[0]; A.hand.push(got); }
+    D.hand.push(give);
+  }
+}
+
+function hostSigil(pIdx,cardId){
+  const hand=state.players[pIdx].hand;
+  const i=hand.findIndex(c=>c.id===cardId); if(i<0){ logHost('❌ Sigil not found.'); return; }
+  const c=hand[i]; if(![11,12,13].includes(c.rank)){ logHost('❌ Not a Sigil.'); return; }
+  hand.splice(i,1);
+  if(c.rank===11){ state.players[pIdx].score+=2; const d=draw(); if(d) hand.push(d); logHost(`${state.players[pIdx].name} played J as Sigil (+2, drew 1).`); }
+  if(c.rank===12){ state.players[pIdx].score+=3; const d=draw(); if(d) hand.push(d); logHost(`${state.players[pIdx].name} played Q as Sigil (+3, drew 1).`); }
+  if(c.rank===13){ state.players[pIdx].score+=5; for(let n=0;n<2;n++){ const d=draw(); if(d) hand.push(d);} logHost(`${state.players[pIdx].name} played K as Sigil (+5, drew 2).`); }
+  endTurn(pIdx);
+}
+function hostDiscard(pIdx,cardId){
+  const hand=state.players[pIdx].hand;
+  const i=hand.findIndex(c=>c.id===cardId); if(i<0){ logHost('❌ Card not found.'); return; }
+  const d=hand.splice(i,1)[0];
+  logHost(`${state.players[pIdx].name} discarded ${cardStr(d)}.`);
+  endTurn(pIdx);
+}
+
+// ===== UI events =====
+UI.btnHost.onclick=()=>{isHost=true; initPeer();};
+UI.btnJoin.onclick=()=>{
+  const id=UI.peerId.value.trim(); if(!id){ alert('Enter Host ID'); return; }
+  isHost=false; initPeer(); peer.on('open',()=>{ conn=peer.connect(id); setupConn(); UI.joinInfo.textContent=' Joining '+id+'…'; });
+};
+UI.btnNew.onclick=()=>startGameHost();
+
+UI.btnConstruct.onclick=()=>{
+  if(state.current!==myIndex || state.gameOver) return;
+  const sel=getSelected(); if(sel.length===0){ alert('Select cards for a construct'); return; }
+  sendIntent({kind:'CONSTRUCT', ids: sel.map(c=>c.id)});
+};
+UI.btnAction.onclick=()=>{
+  if(state.current!==myIndex || state.gameOver) return;
+  const sel=getSelected();
+  // If two cards selected and one is a 9, treat the non-9 as the give-card
+  if(sel.length===2){
+    const nine = sel.find(x=>x.rank===9 && x.suit!=='JOKER');
+    const other = sel.find(x=>x.id!==nine?.id);
+    if(nine && other){
+      return sendIntent({kind:'ACTION', cardId:nine.id, giveId:other.id});
+    }
+  }
+  // Fallback: require exactly one action card (6/7/9) selected
+  if(sel.length!==1){ alert('Select one action (6/7/9), or select a 9 plus the card you want to swap out'); return; }
+  const c=sel[0]; if(c.suit==='JOKER' || ![6,7,9].includes(c.rank)){ alert('Selected is not 6/7/9'); return; }
+  let giveId=null;
+  if(c.rank===9){
+    // Auto-pick a give card if player didn't select one
+    const hand=state.players[myIndex].hand.filter(x=>x.id!==c.id);
+    let idx=hand.findIndex(x=>x.suit!=='JOKER' && ![1,6,7,9,11,12,13].includes(x.rank));
+    if(idx<0) idx=hand.findIndex(x=>x.suit==='JOKER');
+    if(idx<0){ let m=0; for(let k=1;k<hand.length;k++) if(hand[k].rank<hand[m].rank) m=k; idx=m; }
+    giveId=hand[idx]?.id;
+  }
+  sendIntent({kind:'ACTION', cardId:c.id, giveId});
+};
+UI.btnSigil.onclick=()=>{
+  if(state.current!==myIndex || state.gameOver) return;
+  const sel=getSelected(); if(sel.length!==1){ alert('Select exactly ONE Sigil (J/Q/K)'); return; }
+  const c=sel[0]; if(c.suit==='JOKER' || ![11,12,13].includes(c.rank)){ alert('Selected is not J/Q/K'); return; }
+  sendIntent({kind:'SIGIL', cardId:c.id});
+};
+UI.btnDiscard.onclick=()=>{
+  if(state.current!==myIndex || state.gameOver) return;
+  const sel=getSelected(); if(sel.length!==1){ alert('Select exactly ONE card to discard'); return; }
+  sendIntent({kind:'DISCARD', cardId: sel[0].id});
+};
+
+// initial
+setStatus('Choose Host or Join.');
+render();
+
+})();</script>
+</body>
+</html>
